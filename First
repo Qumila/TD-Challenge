@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NFL Touchdown Challenge (Local)</title>
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#0b1220" />
+<style>
+  :root{--bg:#0b1220;--card:#0f1a30;--accent:#4de2d6;--muted:#9fb0bf}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071023,#071428);color:#e8f0f8}
+  .wrap{max-width:980px;margin:20px auto;padding:18px}
+  h1{color:var(--accent);margin:0 0 10px}
+  .card{background:var(--card);padding:14px;border-radius:12px;margin-bottom:14px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+  label{display:block;margin:8px 0 6px;color:var(--muted);font-size:13px}
+  input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:rgba(255,255,255,0.02);color:#eaf6f6}
+  button{background:var(--accent);border:none;color:#042021;padding:10px 12px;border-radius:8px;cursor:pointer;font-weight:700;margin-top:8px}
+  .row{display:flex;gap:8px}
+  .col{flex:1}
+  .small{font-size:13px;color:var(--muted)}
+  .week-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin-top:10px}
+  .chip{padding:8px;border-radius:8px;background:rgba(255,255,255,0.02);cursor:pointer;text-align:center}
+  .board{margin-top:10px}
+  pre{background:rgba(255,255,255,0.02);padding:10px;border-radius:8px;overflow:auto}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  footer{color:var(--muted);font-size:13px;text-align:center;margin-top:10px}
+  @media (max-width:640px){.row{flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>NFL Touchdown Challenge (Local)</h1>
+  <p class="small">Client-only, free. Each user stores picks locally and can export them. The commissioner imports friends' exports to compute the group leaderboard locally.</p>
+
+  <section class="card" id="entryCard">
+    <h2>Make Picks</h2>
+    <label for="yourName">Your name</label>
+    <input id="yourName" placeholder="e.g. Jamie" />
+
+    <label>Week</label>
+    <select id="weekSelect"></select>
+
+    <label>Player Picks (enter full player name)</label>
+    <div class="row">
+      <input id="pick1" placeholder="Pick 1 (e.g. Travis Kelce)" />
+      <input id="pick2" placeholder="Pick 2" />
+      <input id="pick3" placeholder="Pick 3" />
+    </div>
+
+    <div class="controls">
+      <button id="saveMyPicks">Save My Picks</button>
+      <button id="exportMyPicks">Export Picks (Copy)</button>
+      <button id="clearMyPicks" style="background:#d85656;color:white">Clear My Picks</button>
+    </div>
+
+    <div class="board" id="myPicksDisplay"></div>
+  </section>
+
+  <section class="card" id="adminCard">
+    <h2>Admin / Commissioner Tools</h2>
+    <p class="small">Import friends' exported picks, then enter scoring to compute leaderboard. Imported picks & scores are stored on *this device only*.</p>
+
+    <label>Import Picks (paste one or many exported pick objects — one per line)</label>
+    <textarea id="importArea" placeholder='Paste exported JSON(s) here from friends (one per line)'></textarea>
+    <div class="controls">
+      <button id="importPicksBtn">Import Picks</button>
+      <button id="clearImported" style="background:#d85656;color:white">Clear Imported</button>
+    </div>
+
+    <label>Scoring Input (enter player and TDs per line; prefix with "Week X:" to change week)</label>
+    <textarea id="scoringArea" placeholder="Week 5:\nTravis Kelce 2\nAJ Brown 1\n...\nWeek 6:\n..."></textarea>
+    <div class="controls">
+      <button id="applyScoringBtn">Apply Scoring</button>
+      <button id="exportStandingsBtn">Export Standings Link</button>
+    </div>
+
+    <div class="board" id="adminBoard"></div>
+  </section>
+
+  <section class="card">
+    <h2>Export / Import Helpers</h2>
+    <p class="small">When you click <strong>Export Picks</strong>, you'll copy a JSON string representing your picks. Send that to the commissioner (admin). The admin pastes many such strings into the import box and clicks <strong>Import Picks</strong> to aggregate them.</p>
+    <label>Example exported object (for reference)</label>
+    <pre id="exampleExport"></pre>
+  </section>
+
+  <section class="card">
+    <h2>Leaderboard</h2>
+    <div id="leaderboardDisplay"></div>
+  </section>
+
+  <footer>Tip: Add this to your home screen (Safari → Share → Add to Home Screen) for an app-like experience.</footer>
+</div>
+
+<script>
+(() => {
+  const WEEKS = 18;
+  const STORAGE_KEY = 'td_local_v1';
+  const IMPORT_KEY = 'td_imports_v1';
+  const SCORES_KEY = 'td_scores_v1';
+
+  // DOM
+  const nameEl = document.getElementById('yourName');
+  const weekSel = document.getElementById('weekSelect');
+  const p1 = document.getElementById('pick1');
+  const p2 = document.getElementById('pick2');
+  const p3 = document.getElementById('pick3');
+  const saveBtn = document.getElementById('saveMyPicks');
+  const exportBtn = document.getElementById('exportMyPicks');
+  const clearBtn = document.getElementById('clearMyPicks');
+  const myPicksDisplay = document.getElementById('myPicksDisplay');
+
+  const importArea = document.getElementById('importArea');
+  const importBtn = document.getElementById('importPicksBtn');
+  const clearImportedBtn = document.getElementById('clearImported');
+  const scoringArea = document.getElementById('scoringArea');
+  const applyScoringBtn = document.getElementById('applyScoringBtn');
+  const exportStandingsBtn = document.getElementById('exportStandingsBtn');
+  const adminBoard = document.getElementById('adminBoard');
+  const leaderboardDisplay = document.getElementById('leaderboardDisplay');
+  const exampleExport = document.getElementById('exampleExport');
+
+  // state
+  let myPicks = {}; // { name: {week: [p1,p2,p3], ... } }
+  let importedPicks = []; // array of {name, picks}
+  let scores = {}; // {week: {player: tdCount}}
+
+  function init() {
+    for (let i=1;i<=WEEKS;i++){ const opt = document.createElement('option'); opt.value=i; opt.textContent='Week '+i; weekSel.appendChild(opt);} 
+    load();
+    renderMyPicks();
+    renderAdmin();
+    exampleExport.textContent = JSON.stringify({name:'YourName',picks:{'1':['Player A','Player B','Player C']}},null,2);
+  }
+
+  function load(){
+    try{ const raw = localStorage.getItem(STORAGE_KEY); if(raw) myPicks = JSON.parse(raw);}catch(e){}
+    try{ const raw2 = localStorage.getItem(IMPORT_KEY); if(raw2) importedPicks = JSON.parse(raw2);}catch(e){}
+    try{ const raw3 = localStorage.getItem(SCORES_KEY); if(raw3) scores = JSON.parse(raw3);}catch(e){}
+  }
+  function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(myPicks)); localStorage.setItem(IMPORT_KEY, JSON.stringify(importedPicks)); localStorage.setItem(SCORES_KEY, JSON.stringify(scores)); }
+
+  function renderMyPicks(){ myPicksDisplay.innerHTML='';
+    const myName = (nameEl.value||'').trim();
+    if(myName && myPicks[myName]){
+      Object.keys(myPicks[myName]).sort((a,b)=>a-b).forEach(wk=>{
+        const arr = myPicks[myName][wk];
+        const el = document.createElement('div'); el.className='card'; el.innerHTML=`<strong>Week ${wk}</strong><div class='small'>${arr.join(' | ')}</div>`; myPicksDisplay.appendChild(el);
+      });
+    } else {
+      myPicksDisplay.innerHTML='<div class="small">No picks saved for your name yet.</div>';
+    }
+  }
+
+  function renderAdmin(){
+    // imported picks list
+    adminBoard.innerHTML='';
+    if(!importedPicks.length){ adminBoard.innerHTML='<div class="small">No imported picks yet. Ask friends to Export Picks and paste here.</div>'; return; }
+    importedPicks.forEach(obj=>{
+      const d = document.createElement('div'); d.className='card'; d.innerHTML=`<strong>${escapeHtml(obj.name)}</strong><div class='small'>${Object.entries(obj.picks).map(([w,arr])=>`Week ${w}: ${arr.join(', ')}`).join('<br>')}</div>`;
+      adminBoard.appendChild(d);
+    });
+    renderLeaderboard();
+  }
+
+  function renderLeaderboard(){
+    // compute totals by aggregating imported picks (and optionally include admin's own picks if present)
+    const playersTotals = {}; // map friendName -> total TDs
+    // Build mapping of user -> their picks
+    const userPicks = {}; // name -> {week: [p1,p2,p3]}
+    importedPicks.forEach(u=> userPicks[u.name] = u.picks);
+    // include local users who saved picks
+    Object.keys(myPicks).forEach(n => { userPicks[n] = Object.assign({}, userPicks[n]||{}, myPicks[n]); });
+
+    // For each user, compute score by checking scores data
+    Object.keys(userPicks).forEach(user => {
+      let total = 0;
+      const weeks = Object.keys(userPicks[user]);
+      weeks.forEach(wk => {
+        const arr = userPicks[user][wk] || [];
+        arr.forEach(player => {
+          const td = ((scores[wk] && scores[wk][player]) || 0);
+          total += td;
+        });
+      });
+      playersTotals[user] = total;
+    });
+
+    // Render sorted
+    const rows = Object.entries(playersTotals).sort((a,b)=>b[1]-a[1]);
+    leaderboardDisplay.innerHTML = '';
+    if(!rows.length) { leaderboardDisplay.innerHTML = '<div class="small">No standings yet (import picks and apply scoring).</div>'; return; }
+    rows.forEach(([name,tot])=>{
+      const el = document.createElement('div'); el.className='card'; el.innerHTML=`<strong>${escapeHtml(name)}</strong><div class='small'>Total TDs: ${tot}</div>`; leaderboardDisplay.appendChild(el);
+    });
+  }
+
+  // helpers
+  function escapeHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  // Save my picks
+  saveBtn.addEventListener('click', ()=>{
+    const name = (nameEl.value||'').trim(); if(!name){ alert('Enter your name so others know your picks.'); return; }
+    const week = weekSel.value; const arr = [p1.value.trim(), p2.value.trim(), p3.value.trim()].map(x=>x||'').filter(Boolean);
+    if(arr.length<3){ alert('Please enter three player picks.'); return; }
+    if(!myPicks[name]) myPicks[name]={};
+    myPicks[name][week]=arr; save(); renderMyPicks(); alert('Saved! Use Export Picks to copy your export text for the commissioner.');
+  });
+
+  // Export my picks as JSON string
+  exportBtn.addEventListener('click', ()=>{
+    const name = (nameEl.value||'').trim(); if(!name){ alert('Enter your name first'); return; }
+    const obj = { name, picks: myPicks[name] || {} };
+    const txt = JSON.stringify(obj);
+    navigator.clipboard.writeText(txt).then(()=> alert('Export copied to clipboard — send this text to your commissioner.')).catch(()=>{ prompt('Copy this text manually', txt); });
+  });
+
+  clearBtn.addEventListener('click', ()=>{
+    const name = (nameEl.value||'').trim(); if(!name){ alert('Enter your name to clear'); return; }
+    if(myPicks[name]) { delete myPicks[name]; save(); renderMyPicks(); alert('Your picks cleared.'); }
+  });
+
+  // Import picks (admin)
+  importBtn.addEventListener('click', ()=>{
+    const raw = importArea.value.trim(); if(!raw) { alert('Paste one or many JSON lines from friends.'); return; }
+    const lines = raw.split(/\n+/).map(l=>l.trim()).filter(Boolean);
+    let added = 0;
+    lines.forEach(line => {
+      try{
+        const obj = JSON.parse(line);
+        if(obj.name && obj.picks){
+          // normalize weeks to strings
+          Object.keys(obj.picks).forEach(k=>{ obj.picks[k+""] = obj.picks[k]; if(k !== (k+"")) delete obj.picks[k]; });
+          // replace if existing user
+          const idx = importedPicks.findIndex(x=>x.name === obj.name);
+          if(idx >= 0) importedPicks[idx] = obj; else importedPicks.push(obj);
+          added++;
+        }
+      }catch(e){}
+    });
+    save(); renderAdmin(); alert('Imported '+added+' pick sets.');
+  });
+
+  clearImportedBtn.addEventListener('click', ()=>{ if(confirm('Clear all imported picks?')) { importedPicks=[]; save(); renderAdmin(); } });
+
+  // Apply scoring (admin)
+  applyScoringBtn.addEventListener('click', ()=>{
+    const raw = scoringArea.value.trim(); if(!raw){ alert('Enter scoring lines.'); return; }
+    const lines = raw.split(/\n+/).map(l=>l.trim()).filter(Boolean);
+    let currentWeek = null;
+    lines.forEach(line => {
+      const wkMatch = line.match(/^Week\s*(\d+)\s*:\s*$/i);
+      if(wkMatch){ currentWeek = wkMatch[1]; if(!scores[currentWeek]) scores[currentWeek]={}; return; }
+      const parts = line.split(/\s+/);
+      const last = parts[parts.length-1];
+      const td = parseInt(last);
+      if(!isNaN(td)){
+        const player = parts.slice(0,parts.length-1).join(' ');
+        if(!currentWeek) { alert('Found player scoring but no current week set — prefix week like "Week 5:"'); return; }
+        if(!scores[currentWeek]) scores[currentWeek] = {};
+        scores[currentWeek][player] = td;
+      }
+    });
+    save(); renderAdmin(); alert('Scoring applied. Leaderboard updated.');
+  });
+
+  // Export standings as shareable link (admin device only)
+  exportStandingsBtn.addEventListener('click', ()=>{
+    const payload = { importedPicks, scores };
+    const json = JSON.stringify(payload);
+    const encoded = encodeURIComponent(btoa(json));
+    const url = location.origin + location.pathname + '#standings=' + encoded;
+    navigator.clipboard.writeText(url).then(()=> alert('Standings link copied to clipboard (paste to share).')).catch(()=> prompt('Standings link', url));
+  });
+
+  // If page loads with a standings hash, render it
+  function checkHash(){
+    const h = location.hash || '';
+    if(h.startsWith('#standings=')){
+      try{
+        const b = h.split('=')[1]; const data = JSON.parse(atob(decodeURIComponent(b)));
+        // show a quick view of standings
+        const div = document.createElement('div'); div.className='card'; div.innerHTML = '<strong>Shared Standings</strong><pre>'+JSON.stringify(data,null,2)+'</pre>';
+        document.querySelector('.wrap').insertBefore(div, document.querySelector('.wrap').children[1]);
+      }catch(e){}
+    }
+  }
+
+  // init
+  init(); checkHash();
+
+})();
+</script>
+
+<!-- Service worker registration -->
+<script>
+if('serviceWorker' in navigator){
+  window.addEventListener('load', ()=>{
+    navigator.serviceWorker.register('/sw.js').catch(()=>{/* registration may fail on file:// or if sw.js missing */});
+  });
+}
+</script>
+</body>
+</html>
